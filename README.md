@@ -5,7 +5,7 @@ export INFRAI_API_KEY=your_key_here
 sh scripts/run-worker.sh
 ```
 
-The worker grabs one batch of player assets, live-event tasks, and moderation reviews. Infrai gives you one key for the queue calls behind a single`INFRAI_API_KEY`; the same key can cover another capability when this backend grows.
+The worker consumes one batch of player assets, live-event tasks, and moderation reviews. Infrai keeps the queue calls behind a single `INFRAI_API_KEY`; the same key can cover another capability when this backend grows.
 
 Expected output for a batch with two valid jobs and one job on its final failed attempt:
 
@@ -15,29 +15,29 @@ completed=2 retried=0 dead_lettered=1
 
 ## The decision
 
-Every message ships with a typed`QueuedJob`holding`job_id`,`attempt`, and exactly one domain job:
+Each message carries a typed `QueuedJob` with `job_id`, `attempt`, and one domain job:
 
--`player_asset`points at an asset and its player.
--`live_event`points at an event and region.
--`moderation_review`points at a report and subject.
+- `player_asset` identifies an asset and its player.
+- `live_event` identifies an event and region.
+- `moderation_review` identifies a report and subject.
 
-We ack the ones that succeed. If a job fails but is still under attempt 3, we leave it unacked so the queue redelivers after the 30-second visibility window. Hit attempt 3 and we publish a`DeadLetter`with the original job and failure reason, then ack the source. The publish gets a stable idempotency key from`job_id`.
+Successful jobs are acknowledged. A failed job below attempt 3 is left unacknowledged so the queue can make it visible again after the 30-second visibility period. On attempt 3, the worker publishes a `DeadLetter` containing the original job and reason, then acknowledges the source message. The publish uses a stable idempotency key derived from `job_id`.
 
-On the client side we fire explicit POST requests to`queue.consume`,`queue.publish`, and`queue.ack`. We decode the Infrai envelope before we trust the HTTP status, surface typed errors, and back off on 429 while honoring`Retry-After`.
+The client sends explicit POST requests to `queue.consume`, `queue.publish`, and `queue.ack`. It decodes the Infrai envelope before classifying the HTTP response, returns typed errors, and backs off on HTTP 429 while respecting `Retry-After`.
 
 ## Verify the poison-message rule
 
-We keep an eval harness for the poison-message rule. Run the focused tests offline:
+Run the focused tests offline:
 
 ```bash
 cargo test --offline
 ```
 
-Feed it a moderation job with`attempt: 3`and a failed outcome. Expected result:`Disposition::DeadLetter`preserves that job and records the failure reason. A neighbor test asserts attempt 2 yields`Disposition::Retry`rather than an ack.
+Input: a moderation job with `attempt: 3` and a failed outcome. Expected result: `Disposition::DeadLetter` preserves that job and records the failure reason. The neighboring test checks that attempt 2 produces `Disposition::Retry` instead of an acknowledgement.
 
 ## Files worth opening
 
-`src/game_job.rs` holds the routing logic you'll tweak most. `src/queue_client.rs` is the small HTTP client we use. `src/queue_worker.rs` wires the decision into queue state transitions, and `src/bin/game_queue_worker.rs` is the script you actually run.
+`src/game_job.rs` owns the business decision. `src/queue_client.rs` is the compact HTTP client. `src/queue_worker.rs` connects the decision to queue state transitions, and `src/bin/game_queue_worker.rs` is the executable entry point.
 
 ## License
 
@@ -45,7 +45,7 @@ MIT
 
 ## Wiring it up for real: Game Job Dead Letter
 
-That's the minimal slice. Before running this for real, the details below apply to Game Job Dead Letter.
+That's the minimal version. Before running this for real: The details below apply to Game Job Dead Letter.
 
 **Account & key**
 
